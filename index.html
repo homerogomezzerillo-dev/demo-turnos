@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reservá tu turno</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;800&family=Figtree:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:#f3f6f4;--card:#fff;--ink:#17241f;--mute:#5b6b64;--line:#d5ded9;--acc:#14614a;--on:#fff;--soft:#e1efe9}
+@media(prefers-color-scheme:dark){:root{--bg:#101a16;--card:#19251f;--ink:#e8f0ec;--mute:#9db0a7;--line:#30423a;--acc:#6fd1ab;--on:#08261b;--soft:#1f3a2f}}
+*{box-sizing:border-box;margin:0}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif;padding-bottom:96px}
+main{max-width:520px;margin:auto;padding:28px 18px}
+h1,h2{font-family:'Bricolage Grotesque',system-ui,sans-serif;line-height:1.1}
+h1{font-size:2.3rem;font-weight:800}h2{font-size:1.35rem;margin:28px 0 12px}
+p,small{color:var(--mute)}small{display:block}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.op{display:block;width:100%;text-align:left;background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:10px}
+.op b{display:block}
+.sel{border-color:var(--acc);background:var(--soft)}
+.pasos{display:flex;gap:6px;margin-top:24px}
+.pasos i{flex:1;height:5px;border-radius:3px;background:var(--line)}
+.pasos i.on{background:var(--acc)}
+input{width:100%;background:var(--card);border:1.5px solid var(--line);border-radius:10px;padding:13px;margin:4px 0 12px}
+.horas{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.horas .op{text-align:center;padding:11px 0;margin:0}
+.ticket{background:var(--card);border-radius:16px;padding:18px;margin-bottom:18px}
+.ticket div{display:flex;justify-content:space-between;gap:12px;padding:6px 0}
+.ticket .total{border-top:2px dashed var(--line);margin-top:10px;padding-top:14px;font:800 1.7rem 'Bricolage Grotesque',sans-serif}
+.cta{width:100%;background:var(--acc);color:var(--on);border:0;border-radius:12px;padding:16px;font-weight:600}
+.cta:disabled{opacity:.55}
+.volver{background:none;border:0;color:var(--acc);padding:12px 0}
+details{margin-top:32px;border-block:1px solid var(--line);padding:14px 0}
+summary{cursor:pointer;font-weight:600}
+.wa{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));background:#1f9d55;color:#fff;padding:14px 20px;border-radius:40px;text-decoration:none;font-weight:600}
+.sk{height:68px;border-radius:14px;background:var(--line);margin-bottom:10px;animation:p 1s infinite alternate}
+@keyframes p{to{opacity:.4}}
+@media(prefers-reduced-motion:reduce){.sk{animation:none}}
+#msg{margin:14px 0;color:var(--ink);font-weight:600}
+</style>
+</head>
+<body>
+<main>
+  <header><h1 id="nombre">Cargando…</h1><p id="sub"></p><small id="ubic"></small></header>
+  <div class="pasos" id="barra" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  <section id="app" aria-live="polite"><h2>Preparando tu reserva</h2><div class="sk"></div><div class="sk"></div><div class="sk"></div></section>
+  <p id="msg" role="alert"></p>
+  <details id="pol" hidden><summary>Políticas del turno</summary><p id="polTxt"></p></details>
+</main>
+<a class="wa" id="wa" target="_blank" rel="noopener" hidden>WhatsApp</a>
+
+<script>
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbydTwwqXTbkdY9HMp9_UoeWPGgJWia1dymkSROeD0A6RqKmJ1K9pl7XC5DWGZlgab_TPw/exec";
+
+const $ = id => document.getElementById(id);
+const app = $('app');
+let data, paso = 1, sel = {};
+
+// Crea elementos con textContent: lo que venga de la planilla no se ejecuta como HTML
+function el(tag, props = {}, ...hijos) {
+  const n = Object.assign(document.createElement(tag), props);
+  n.append(...hijos);
+  return n;
+}
+const opcion = (titulo, detalle, activa, accion) =>
+  el('button', { type:'button', className:'op' + (activa ? ' sel' : ''), onclick:accion },
+    el('b', { textContent:titulo }), el('small', { textContent:detalle }));
+
+async function api(params, body) {
+  const url = SCRIPT_URL + (params ? '?' + new URLSearchParams(params) : '');
+  // Sin headers propios: evita el preflight CORS que Apps Script no responde
+  const r = await fetch(url, body ? { method:'POST', body:JSON.stringify(body) } : {});
+  const j = await r.json();
+  if (!j.ok) throw Object.assign(new Error(j.error), { servidor:true });
+  return j;
+}
+
+function ir(n) { paso = n; $('msg').textContent = ''; render(); scrollTo(0, 0); }
+
+function render() {
+  [...$('barra').children].forEach((i, k) => i.classList.toggle('on', k < paso));
+  app.replaceChildren();
+  if (paso > 1) app.append(el('button', { className:'volver', textContent:'Volver', onclick:() => ir(paso - 1) }));
+  [pasoProfesional, pasoServicio, pasoFecha, pasoResumen][paso - 1]();
+}
+
+function pasoProfesional() {
+  const lista = [{ nombre:'Cualquiera', titulo:'Cualquiera disponible', rol:'El primer horario libre del equipo',
+    dias:data.profesionales.flatMap(p => p.dias) },
+    ...data.profesionales];
+  app.append(el('h2', { textContent:'¿Con quién querés atenderte?' }),
+    ...lista.map(p => opcion(p.titulo || p.nombre, p.rol, sel.prof?.nombre === p.nombre,
+      () => { sel.prof = p; sel.fecha = sel.hora = null; ir(2); })));
+}
+
+function pasoServicio() {
+  app.append(el('h2', { textContent:'Elegí tu servicio' }),
+    ...data.servicios.map(s => opcion(s.nombre, `${s.descripcion} (${s.duracion} min)`, sel.serv?.id === s.id,
+      () => { sel.serv = s; sel.hora = null; ir(3); })));
+}
+
+function pasoFecha() {
+  const iso = d => new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const horas = el('div', { className:'horas' });
+  const dias = el('div', { className:'horas' });
+  let cargados = 0;
+  for (let i = 0; i < 28; i++) {
+    const d = new Date(); d.setDate(d.getDate() + i);
+    const f = iso(d), trabaja = sel.prof.dias.includes(d.getDay());
+    const b = el('button', { className:'op', disabled:!trabaja,
+      textContent:d.toLocaleDateString('es-AR', { weekday:'short', day:'numeric', month:'numeric' }) });
+    if (!trabaja) b.style.opacity = .35;
+    b.onclick = () => {
+      [...dias.children].forEach(x => x.classList.remove('sel'));
+      b.classList.add('sel'); cargar(f);
+    };
+    dias.append(b); cargados++;
+  }
+  async function cargar(f) {
+    const pedido = sel.fecha = f;
+    horas.replaceChildren(el('div', { className:'sk' }));
+    $('msg').textContent = '';
+    try {
+      const { slots } = await api({ action:'slots', fecha:f, profesional:sel.prof.nombre, duracion:sel.serv.duracion });
+      if (pedido !== sel.fecha || paso !== 3) return; // respuesta vieja
+      horas.replaceChildren(...slots.map(h =>
+        el('button', { className:'op', textContent:h, onclick:() => { sel.hora = h; ir(4); } })));
+      if (!slots.length) $('msg').textContent = 'No quedan horarios ese día. Probá con otro.';
+    } catch (e) {
+      horas.replaceChildren();
+      $('msg').textContent = 'No pudimos cargar los horarios. Tocá la fecha para reintentar.';
+    }
+  }
+  app.append(el('h2', { textContent:'Elegí el día' }), dias, el('h2', { textContent:'Horarios libres' }), horas);
+}
+
+function pasoResumen() {
+  const fila = (a, b, c = '') => el('div', { className:c }, el('span', { textContent:a }), el('strong', { textContent:b }));
+  const nombre = el('input', { required:true, minLength:2, autocomplete:'name' });
+  const tel = el('input', { required:true, type:'tel', autocomplete:'tel', placeholder:'2914123456 (sin 0 ni 15)' });
+  const btn = el('button', { className:'cta', textContent:'¡Reservar Turno!' });
+  const form = el('form', {},
+    el('label', {}, 'Nombre', nombre), el('label', {}, 'WhatsApp', tel),
+    el('p', { textContent:'Tu turno queda pre-reservado hasta que envíes la seña.' }), btn);
+  form.onsubmit = async ev => {
+    ev.preventDefault();
+    btn.disabled = true; btn.textContent = 'Reservando…'; $('msg').textContent = '';
+    try {
+      const r = await api(null, { profesional:sel.prof.nombre, servicioId:sel.serv.id,
+        fecha:sel.fecha, hora:sel.hora, nombre:nombre.value, whatsapp:tel.value });
+      $('barra').hidden = true;
+      app.replaceChildren(el('h2', { textContent:'Turno pre-reservado' }),
+        el('p', { textContent:`Te esperamos el ${sel.fecha.split('-').reverse().join('/')} a las ${sel.hora} con ${r.profesional}. Envianos la seña por WhatsApp para confirmarlo.` }));
+    } catch (e) {
+      btn.disabled = false; btn.textContent = '¡Reservar Turno!';
+      $('msg').textContent = e.servidor ? e.message
+        : 'Se cortó la conexión. Antes de reintentar, consultanos por WhatsApp si el turno quedó tomado.';
+    }
+  };
+  app.append(el('h2', { textContent:'Revisá tu turno' }),
+    el('div', { className:'ticket' },
+      fila('Profesional', sel.prof.titulo || sel.prof.nombre), fila('Servicio', sel.serv.nombre),
+      fila('Fecha', sel.fecha.split('-').reverse().join('/')), fila('Hora', sel.hora),
+      fila('Precio', '$' + sel.serv.precio.toLocaleString('es-AR'), 'total')),
+    form);
+}
+
+(async () => {
+  try {
+    data = await api({ action:'init' });
+    const c = data.config;
+    document.title = c.Nombre_Negocio + ': reservá tu turno';
+    $('nombre').textContent = c.Nombre_Negocio;
+    $('sub').textContent = c.Subtitulo || '';
+    $('ubic').textContent = c.Ubicacion || '';
+    $('polTxt').textContent = `Tolerancia de llegada: ${c.Tolerancia_Minutos} minutos. Para cancelar, avisá con al menos ${c.Horas_Cancelacion} horas de anticipación.`;
+    $('pol').hidden = false;
+    $('wa').href = 'https://wa.me/' + String(c.WhatsApp_Local).replace(/\D/g, '');
+    $('wa').hidden = false;
+    render();
+  } catch (e) {
+    $('nombre').textContent = 'No pudimos cargar la página';
+    app.replaceChildren(el('button', { className:'cta', textContent:'Reintentar', onclick:() => location.reload() }));
+  }
+})();
+</script>
+</body>
+</html>
